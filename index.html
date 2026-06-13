@@ -487,9 +487,9 @@ textarea.input{resize:none;}
           <!-- API Key -->
           <div class="card gb sc">
             <h2>🔑 Coach API Key</h2>
-            <p style="font-size:12px;color:var(--sub);margin-bottom:12px;">Get your free key at <a href="https://console.anthropic.com" target="_blank" style="color:var(--blue);">console.anthropic.com</a> → API Keys → Create Key</p>
+            <p style="font-size:12px;color:var(--sub);margin-bottom:12px;">Get your FREE key at <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--blue);">aistudio.google.com</a> → Sign in with Google → Get API Key → Create API key</p>
             <div style="display:flex;gap:8px;margin-bottom:8px;">
-              <input class="input" id="api-key-input" type="password" placeholder="sk-ant-api03-…" style="flex:1;font-size:12px;padding:10px 12px;" value="">
+              <input class="input" id="api-key-input" type="password" placeholder="AIza…  (Google Gemini key)" style="flex:1;font-size:12px;padding:10px 12px;" value="">
               <button class="btn bp" style="padding:0 16px;height:40px;font-size:13px;white-space:nowrap;" onclick="saveKey()">Save Key</button>
             </div>
             <div id="key-status" style="font-size:12px;"></div>
@@ -869,7 +869,7 @@ async function sendMsg(userMsg,cb){
 
   const apiKey=(S.apiKey||"").trim();
   if(!apiKey){
-    S.chat.push({role:"assistant",content:"No API key found. Go to Settings, paste your Anthropic API key and click Save Key."});
+    S.chat.push({role:"assistant",content:"No API key found!\n\nGo to ⚙️ Settings → paste your FREE Google Gemini key → click Save Key.\n\nGet your free key at: aistudio.google.com → Sign in with Google → Get API Key"});
     save();hideTyping();if(btn){btn.disabled=false;btn.innerHTML="&#8593;";}if(cb)cb();return;
   }
 
@@ -886,40 +886,51 @@ async function sendMsg(userMsg,cb){
   if(msgs.length===0){msgs.push({role:"user",content:userMsg});}
 
   try{
-    const res=await fetch("https://api.anthropic.com/v1/messages",{
-      method:"POST",
-      headers:{
-        "Content-Type":"application/json",
-        "x-api-key":apiKey,
-        "anthropic-version":"2023-06-01",
-        "anthropic-dangerous-direct-browser-access":"true"
-      },
-      body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1000,system:buildCtx(),messages:msgs})
-    });
+    // Build Gemini conversation format
+    const geminiMsgs = msgs.map(m=>({
+      role: m.role==="assistant"?"model":"user",
+      parts:[{text: m.content}]
+    }));
+    // Prepend system prompt as first user message if not already there
+    const systemPart = {role:"user", parts:[{text: buildCtx()}]};
+    const systemAck  = {role:"model", parts:[{text:"Understood! I am Coach, your personal study assistant. I know your full schedule and I am ready to help."}]};
+    const fullConvo  = [systemPart, systemAck, ...geminiMsgs];
+
+    const res=await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key="+apiKey,
+      {
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({
+          contents: fullConvo,
+          generationConfig:{maxOutputTokens:1000, temperature:0.7}
+        })
+      }
+    );
 
     let data;
     try{data=await res.json();}
     catch(e){
-      S.chat.push({role:"assistant",content:"Could not read API response (HTTP "+res.status+"). Check your key in Settings."});
+      S.chat.push({role:"assistant",content:"Could not read API response (HTTP "+res.status+"). Check your Gemini key in Settings."});
       save();hideTyping();if(btn){btn.disabled=false;btn.innerHTML="&#8593;";}if(cb)cb();return;
     }
 
     if(!res.ok||data.error){
-      const code=res.status,msg=data&&data.error&&data.error.message?data.error.message:"unknown";
-      let friendly="API error "+code+": "+msg;
-      if(code===401)friendly="Invalid API key (401). Re-paste your key in Settings - get it from console.anthropic.com";
-      if(code===403)friendly="API key lacks permission (403). Make sure you created the key at console.anthropic.com";
-      if(code===429)friendly="Rate limit hit (429). Wait a moment then try again.";
-      if(code===400)friendly="Bad request (400): "+msg+". Your conversation may have an issue - try clearing chat in Settings.";
+      const code=res.status, msg=data&&data.error&&data.error.message?data.error.message:"unknown";
+      let friendly="Gemini API error "+code+": "+msg;
+      if(code===400&&msg.includes("API_KEY"))friendly="Invalid Gemini API key. Re-paste your key in ⚙️ Settings. Get it free at aistudio.google.com";
+      if(code===403)friendly="API key not authorised (403). Make sure you created it at aistudio.google.com and Gemini API is enabled.";
+      if(code===429)friendly="Rate limit hit (429). You are on the free tier — just wait 30 seconds and try again.";
+      if(code===400)friendly="Bad request (400): "+msg+". Try tapping 🧹 Clear Coach Chat in Settings then ask again.";
       S.chat.push({role:"assistant",content:friendly});
       save();hideTyping();if(btn){btn.disabled=false;btn.innerHTML="&#8593;";}if(cb)cb();return;
     }
 
-    const reply=data&&data.content&&data.content[0]&&data.content[0].text;
-    S.chat.push({role:"assistant",content:reply||"Empty response - please try again."});
+    const reply=data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    S.chat.push({role:"assistant",content:reply||"Empty response — please try again."});
 
   }catch(err){
-    S.chat.push({role:"assistant",content:"Network error: "+err.message+". If opening the file directly (file://), try serving it via VS Code Live Server or run: npx serve . in the folder."});
+    S.chat.push({role:"assistant",content:"Network error: "+err.message+"\n\nIf you are opening the file directly (file://), try:\n• VS Code → right-click file → Open with Live Server\n• Or: npx serve . in the folder"});
   }
 
   save();hideTyping();
@@ -950,7 +961,7 @@ function rsett(){
   const keySt=document.getElementById("key-status");
   if(keyIn&&keySt){
     if(S.apiKey){
-      keyIn.value="sk-ant-…"+S.apiKey.slice(-4);
+      keyIn.value="AIza…"+S.apiKey.slice(-6);
       keySt.innerHTML=`<span style="color:#22c55e;">✓ Key saved — Coach is active!</span>`;
     } else {
       keyIn.value="";
@@ -979,8 +990,8 @@ function saveKey(){
   const val=document.getElementById("api-key-input").value.trim();
   if(!val){document.getElementById("key-status").innerHTML=`<span style="color:var(--red);">⚠ Please paste a key first.</span>`;return;}
   S.apiKey=val;save();
-  document.getElementById("key-status").innerHTML=`<span style="color:#22c55e;">✓ Key saved! Coach is ready to use.</span>`;
-  document.getElementById("api-key-input").value="sk-ant-…"+(val.slice(-4));
+  document.getElementById("key-status").innerHTML=`<span style="color:#22c55e;">✓ Key saved! Coach is ready. Go to the Coach tab and start chatting 🎉</span>`;
+  document.getElementById("api-key-input").value="AIza…"+val.slice(-6);
 }
 function togDay(i){
   S.studyDays=S.studyDays.includes(i)?S.studyDays.filter(d=>d!==i):[...S.studyDays,i].sort();
