@@ -527,6 +527,7 @@ textarea.input{resize:none;}
           <div class="card sc">
             <h2>Data</h2>
             <button class="btn bv" style="width:100%;padding:12px;margin-bottom:10px;font-size:13px;" onclick="window.print()">📄 Export (Print / PDF)</button>
+            <button class="btn bp" style="width:100%;padding:12px;font-size:13px;margin-bottom:10px;" onclick="clearChat()">🧹 Clear Coach Chat History</button>
             <button class="btn pr" id="rst-btn" style="width:100%;padding:12px;font-size:13px;" onclick="doReset()">🗑 Reset All Data</button>
           </div>
 
@@ -860,25 +861,69 @@ function qacts(tmod){return[
 
 // ── API call ──
 async function sendMsg(userMsg,cb){
-  S.chat.push({role:"user",content:userMsg});save();
+  S.chat.push({role:"user",content:userMsg});
+  save();
   if(curPage==="coach"){renderMsgs();showTyping();}
   const btn=document.getElementById(curPage==="coach"?"coach-btn":"dash-btn");
-  if(btn)btn.textContent="…";
+  if(btn){btn.disabled=true;btn.textContent="...";}
+
+  const apiKey=(S.apiKey||"").trim();
+  if(!apiKey){
+    S.chat.push({role:"assistant",content:"No API key found. Go to Settings, paste your Anthropic API key and click Save Key."});
+    save();hideTyping();if(btn){btn.disabled=false;btn.innerHTML="&#8593;";}if(cb)cb();return;
+  }
+
+  // Build a clean strict-alternating message list the API accepts
+  const cleanMsgs=[];
+  for(const m of S.chat.slice(-20)){
+    if(m.role!=="user"&&m.role!=="assistant")continue;
+    if(m.content.startsWith("No API")||m.content.startsWith("Invalid")||m.content.startsWith("Rate limit")||m.content.startsWith("Network")||m.content.startsWith("HTTP")||m.content.startsWith("Could not"))continue;
+    if(cleanMsgs.length>0&&cleanMsgs[cleanMsgs.length-1].role===m.role)continue;
+    cleanMsgs.push({role:m.role,content:m.content});
+  }
+  while(cleanMsgs.length>0&&cleanMsgs[0].role!=="user")cleanMsgs.shift();
+  const msgs=cleanMsgs.slice(-10);
+  if(msgs.length===0){msgs.push({role:"user",content:userMsg});}
+
   try{
-    const apiKey=S.apiKey||"";
-    if(!apiKey){
-      S.chat.push({role:"assistant",content:"⚠️ No API key set. Go to ⚙️ Settings → paste your Anthropic API key → click Save Key."});
-      save();hideTyping();if(btn)btn.textContent="↑";if(cb)cb();return;
-    }
     const res=await fetch("https://api.anthropic.com/v1/messages",{
-      method:"POST",headers:{"Content-Type":"application/json","x-api-key":apiKey,"anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"},
-      body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1000,system:buildCtx(),messages:S.chat.slice(-10)}),
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json",
+        "x-api-key":apiKey,
+        "anthropic-version":"2023-06-01",
+        "anthropic-dangerous-direct-browser-access":"true"
+      },
+      body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1000,system:buildCtx(),messages:msgs})
     });
-    const data=await res.json();
-    S.chat.push({role:"assistant",content:data.content?.[0]?.text||"Try again!"});
-  }catch{S.chat.push({role:"assistant",content:"⚠️ Connection error. Try again."});}
+
+    let data;
+    try{data=await res.json();}
+    catch(e){
+      S.chat.push({role:"assistant",content:"Could not read API response (HTTP "+res.status+"). Check your key in Settings."});
+      save();hideTyping();if(btn){btn.disabled=false;btn.innerHTML="&#8593;";}if(cb)cb();return;
+    }
+
+    if(!res.ok||data.error){
+      const code=res.status,msg=data&&data.error&&data.error.message?data.error.message:"unknown";
+      let friendly="API error "+code+": "+msg;
+      if(code===401)friendly="Invalid API key (401). Re-paste your key in Settings - get it from console.anthropic.com";
+      if(code===403)friendly="API key lacks permission (403). Make sure you created the key at console.anthropic.com";
+      if(code===429)friendly="Rate limit hit (429). Wait a moment then try again.";
+      if(code===400)friendly="Bad request (400): "+msg+". Your conversation may have an issue - try clearing chat in Settings.";
+      S.chat.push({role:"assistant",content:friendly});
+      save();hideTyping();if(btn){btn.disabled=false;btn.innerHTML="&#8593;";}if(cb)cb();return;
+    }
+
+    const reply=data&&data.content&&data.content[0]&&data.content[0].text;
+    S.chat.push({role:"assistant",content:reply||"Empty response - please try again."});
+
+  }catch(err){
+    S.chat.push({role:"assistant",content:"Network error: "+err.message+". If opening the file directly (file://), try serving it via VS Code Live Server or run: npx serve . in the folder."});
+  }
+
   save();hideTyping();
-  if(btn)btn.textContent=curPage==="coach"?"↑":"↑";
+  if(btn){btn.disabled=false;btn.innerHTML="&#8593;";}
   if(cb)cb();
 }
 
@@ -942,6 +987,7 @@ function togDay(i){
   save();rsett();
 }
 function adjCyc(d){S.cycles=Math.max(0,Math.min(12,S.cycles+d));save();rsett();}
+function clearChat(){S.chat=[];save();alert("Coach chat cleared! Try chatting again.");if(curPage==="coach")rcoach();}
 function doReset(){
   if(S.rstConf){S.dayData={};S.chat=[];S.cycles=0;S.totalHours=0;S.streak=0;S.rstConf=false;save();rsett();}
   else{S.rstConf=true;rsett();}
